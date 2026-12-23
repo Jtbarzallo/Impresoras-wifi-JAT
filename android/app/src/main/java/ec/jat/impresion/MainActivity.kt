@@ -105,7 +105,7 @@ class MainActivity : Pantalla() {
         caja.addView(tEstado, LinearLayout.LayoutParams(-1, -2))
         // Salida segura si la app no puede con esta impresora
         bAndroid = boton("Imprimir con Android") {
-            archivos.firstOrNull()?.let { Impresion.conAndroid(this, it, Opciones(copias, color, dosCaras)) }
+            archivos.firstOrNull()?.let { Impresion.conAndroid(this, it, Opciones(copias, color, dosCaras, Almacen.tamano(this) / 100f)) }
         }.apply { visibility = View.GONE }
         caja.addView(bAndroid, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) })
 
@@ -247,7 +247,7 @@ class MainActivity : Pantalla() {
             return
         }
         val lista = ArrayList(archivos)
-        val op = Opciones(copias, color, dosCaras)
+        val op = Opciones(copias, color, dosCaras, Almacen.tamano(this) / 100f)
         imprimiendo = true
         bImprimir.alpha = 0.5f
         barra.visibility = View.VISIBLE

@@ -11,7 +11,7 @@ import java.io.Closeable
 import java.io.IOException
 
 /** Un PDF o una foto abiertos, colocados en la hoja. La vista previa y la impresión usan este mismo dibujo. */
-class Documento(a: Archivo, private val papel: Papel, topeFoto: Int = 4000) : Closeable {
+class Documento(a: Archivo, private val papel: Papel, topeFoto: Int = 4000, private val escala: Float = 1f) : Closeable {
     private val pdf: PdfRenderer? = if (!a.esPdf) null else try {
         val fd = ParcelFileDescriptor.open(a.ruta, ParcelFileDescriptor.MODE_READ_ONLY)
         try { PdfRenderer(fd) } catch (e: Exception) { fd.close(); throw e }
@@ -39,11 +39,14 @@ class Documento(a: Archivo, private val papel: Papel, topeFoto: Int = 4000) : Cl
         val a = (if (girar) h else w).toFloat(); val b = (if (girar) w else h).toFloat()
         var s = minOf((papel.ancho - 2 * margen) / a, (papel.alto - 2 * margen) / b)
         if (!agrandar && s > 0.98f) s = 1f
+        s *= escala
+        // Un PDF achicado empieza arriba, como una hoja normal; lo demás va al centro
+        val cy = if (!agrandar && !girar && escala < 1f) papel.alto * escala / 2 else papel.alto / 2f
         return Matrix().apply {
             postTranslate(-w / 2f, -h / 2f)
             if (girar) postRotate(90f)
             postScale(s, s)
-            postTranslate(papel.ancho / 2f, papel.alto / 2f)
+            postTranslate(papel.ancho / 2f, cy)
             postScale(k, k)
             postTranslate(0f, -y.toFloat())
         }

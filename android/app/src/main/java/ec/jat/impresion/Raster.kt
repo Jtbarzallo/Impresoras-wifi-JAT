@@ -195,6 +195,35 @@ object Raster {
 
     fun finPs(o: OutputStream) = o.write("%%EOF\n".toByteArray())
 
+    // ---------- PDF (cada hoja es un JPEG a todo el papel) ----------
+
+    /** [jpeg] devuelve la hoja n: (datos, ancho, alto). Se escribe hoja por hoja para gastar poca memoria. */
+    fun pdf(o: OutputStream, hojas: Int, papel: Papel, jpeg: (Int) -> Triple<ByteArray, Int, Int>) {
+        var pos = 0
+        val donde = IntArray(hojas * 3 + 3)
+        fun e(b: ByteArray) { o.write(b); pos += b.size }
+        fun e(s: String) = e(s.toByteArray())
+        fun obj(n: Int, s: String) { donde[n] = pos; e("$n 0 obj\n$s") }
+        e("%PDF-1.4\n")
+        obj(1, "<< /Type /Catalog /Pages 2 0 R >>\nendobj\n")
+        obj(2, "<< /Type /Pages /Count $hojas /Kids [${(0 until hojas).joinToString(" ") { "${3 + it * 3} 0 R" }}] >>\nendobj\n")
+        for (h in 0 until hojas) {
+            val n = 3 + h * 3
+            val (d, w, a) = jpeg(h)
+            val dibujo = "${papel.ancho} 0 0 ${papel.alto} 0 0 cm /I Do"
+            obj(n, "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${papel.ancho} ${papel.alto}] /Contents ${n + 1} 0 R " +
+                "/Resources << /XObject << /I ${n + 2} 0 R >> >> >>\nendobj\n")
+            obj(n + 1, "<< /Length ${dibujo.length} >>\nstream\n$dibujo\nendstream\nendobj\n")
+            obj(n + 2, "<< /Type /XObject /Subtype /Image /Width $w /Height $a /ColorSpace /DeviceRGB /BitsPerComponent 8 " +
+                "/Filter /DCTDecode /Length ${d.size} >>\nstream\n")
+            e(d); e("\nendstream\nendobj\n")
+        }
+        val tabla = pos
+        e("xref\n0 ${donde.size}\n0000000000 65535 f \n")
+        for (n in 1 until donde.size) e(donde[n].toString().padStart(10, '0') + " 00000 n \n")
+        e("trailer\n<< /Size ${donde.size} /Root 1 0 R >>\nstartxref\n$tabla\n%%EOF\n")
+    }
+
     private fun ascii85(o: OutputStream, e: InputStream) {
         val d = e.readBytes()
         val g = ByteArray(5)

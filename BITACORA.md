@@ -2,6 +2,11 @@
 
 > El código vive en el repositorio **Impresoras-wifi-JAT** (Impresi-n-WiFi-JAT e Impresion-WiFi-JAT están vacíos).
 
+## 2026-12-23 · Tamaño de la letra
+- Jorge: la letra sale muy grande al imprimir. Control A − / A + bajo la vista previa: achica toda la hoja (letras, tablas e imágenes) y la deja arriba y centrada.
+- A tamaño normal el PDF se manda original. Achicado, se arma un PDF nuevo (Raster.pdf, hoja por hoja, 300 ppp). Vale también para "Imprimir con Android".
+- Pruebas: PDF de 1, 2 y 25 hojas abiertos con MuPDF sin reparaciones ni avisos y comparados con el original; el de 2 hojas, también con Poppler. FALTA: prueba en el celular y la impresora de Jorge.
+
 ## 2026-12-23 · Formatos de impresora + vista previa + sello de cera
 - Falla de Jorge: "Esta impresora no acepta PDF ni fotos por WiFi". Causa: la app solo mandaba PDF o JPEG.
 - Raster.kt (sin Android, se prueba en PC): URF, PWG Raster, PCL 5 y PostScript. Orden: PDF, JPEG, URF, PWG, PS, PCL; ante el error 0x040A se pasa al siguiente.

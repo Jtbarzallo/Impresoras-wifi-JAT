@@ -210,6 +210,10 @@ object Almacen {
     fun dosCaras(c: Context) = p(c).getBoolean("dos_caras", false)
     fun setDosCaras(c: Context, v: Boolean) = p(c).edit().putBoolean("dos_caras", v).apply()
 
+    /** Tamaño de la letra al imprimir, en porcentaje. */
+    fun tamano(c: Context) = p(c).getInt("tamano", 100)
+    fun setTamano(c: Context, v: Int) = p(c).edit().putInt("tamano", v).apply()
+
     fun aJson(c: Context): JSONObject = JSONObject().apply {
         put("app", "Impresión WiFi JAT")
         put("guardado", SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date()))

@@ -19,6 +19,7 @@
 - [x] Si la impresora rechaza un formato, se prueba el siguiente.
 - [x] Botón "Imprimir con Android" cuando algo falla.
 - [x] Ícono sello de cera roja con impresora cromada.
+- [x] "Tamaño de la letra" (A − / A +, de 40 % a normal) con vista previa al instante; la app recuerda el último.
 
 ## Ideas pendientes (lluvia de ideas, sin hacer)
 - [ ] Imprimir páginas elegidas de un PDF (ej. "1-3, 5").

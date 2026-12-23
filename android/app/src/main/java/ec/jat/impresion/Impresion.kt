@@ -33,7 +33,7 @@ import java.net.UnknownHostException
 import kotlin.concurrent.thread
 
 class Archivo(val ruta: File, val nombre: String, val esPdf: Boolean)
-class Opciones(val copias: Int, val color: Boolean, val dosCaras: Boolean)
+class Opciones(val copias: Int, val color: Boolean, val dosCaras: Boolean, val escala: Float = 1f)
 /** [otroFormato]: la impresora rechazó el tipo de archivo; vale la pena probar con otro. */
 class Resultado(val nombre: String, val ok: Boolean, val detalle: String, val otroFormato: Boolean = false)
 
@@ -67,6 +67,7 @@ object Impresion {
     fun limpiarEntrada(c: Context) {
         File(c.cacheDir, "entrada").listFiles()?.forEach { it.delete() }
         File(c.cacheDir, "trabajo").listFiles()?.forEach { it.delete() }
+        File(c.cacheDir, "android").listFiles()?.forEach { it.delete() }
     }
 
     /**
@@ -143,21 +144,21 @@ object Impresion {
     private fun enIdioma(c: Context, imp: Impresora, cli: IppCliente, a: Archivo, op: Opciones, i: Idioma, mime: String,
                          trabajo: File, progreso: (String) -> Unit): Resultado {
         if (i == Idioma.PDF) {
-            val pdf = if (a.esPdf) a.ruta else fotoAPdf(a.ruta, File(trabajo, "foto.pdf"))
+            val pdf = pdfListo(a, imp.papel, op, trabajo)
             progreso("Enviando " + a.nombre + "…")
             return enviar(imp, cli, a.nombre, mime, pdf, op, false, progreso)
         }
-        if (i == Idioma.JPEG && !a.esPdf) {
+        if (i == Idioma.JPEG && !a.esPdf && op.escala == 1f) {
             progreso("Enviando " + a.nombre + "…")
             return enviar(imp, cli, a.nombre, mime, fotoAJpeg(a.ruta, File(trabajo, "foto.jpg")), op, true, progreso)
         }
-        Documento(a, imp.papel).use { doc ->
+        Documento(a, imp.papel, escala = op.escala).use { doc ->
             if (doc.hojas == 0) return Resultado(a.nombre, false, "El PDF no tiene hojas")
             if (i == Idioma.JPEG) {
                 // Cada hoja va como una foto
                 for (n in 0 until doc.hojas) {
                     progreso("Enviando hoja ${n + 1} de ${doc.hojas}…")
-                    val f = hojaAJpeg(doc, n, File(trabajo, "hoja.jpg"))
+                    val f = hojaAJpeg(doc, n, File(trabajo, "hoja.jpg"), ancho = if (op.escala < 1f) 2480 else 1654)
                     val r = enviar(imp, cli, a.nombre + " (hoja ${n + 1})", mime, f, op, true, progreso)
                     if (!r.ok) return Resultado(a.nombre, false, "Hoja ${n + 1}: " + r.detalle, r.otroFormato && n == 0)
                 }
@@ -207,7 +208,7 @@ object Impresion {
                     Raster.inicioPs(o, papel, dos)
                     for (n in 0 until total) {
                         hoja(n + 1)
-                        val j = hojaAJpeg(doc, n, File(trabajo, "hoja.jpg"), !op.color)
+                        val j = hojaAJpeg(doc, n, File(trabajo, "hoja.jpg"), !op.color, if (op.escala < 1f) 2480 else 1654)
                         val m = BitmapFactory.Options().apply { inJustDecodeBounds = true }
                         BitmapFactory.decodeFile(j.path, m)
                         j.inputStream().use { Raster.hojaPs(o, it, m.outWidth, m.outHeight, papel) }
@@ -354,9 +355,28 @@ object Impresion {
         return destino
     }
 
-    /** Una hoja → JPEG a 200 puntos por pulgada. */
-    private fun hojaAJpeg(doc: Documento, n: Int, destino: File, gris: Boolean = false): File {
-        var bmp = doc.imagen(n, 1654, true)
+    /** El PDF que se manda: el original si va a tamaño normal; si no, uno nuevo con las hojas achicadas. */
+    private fun pdfListo(a: Archivo, papel: Papel, op: Opciones, carpeta: File): File {
+        if (op.escala == 1f) return if (a.esPdf) a.ruta else fotoAPdf(a.ruta, File(carpeta, "foto.pdf"))
+        val destino = File(carpeta, "achicado.pdf")
+        val temporal = File(carpeta, "achicado.jpg")
+        Documento(a, papel, escala = op.escala).use { doc ->
+            BufferedOutputStream(FileOutputStream(destino), 1 shl 16).use { o ->
+                Raster.pdf(o, doc.hojas, papel) { n ->
+                    val d = hojaAJpeg(doc, n, temporal, ancho = 2480).readBytes() // 300 puntos por pulgada: letra chica nítida
+                    val m = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                    BitmapFactory.decodeByteArray(d, 0, d.size, m)
+                    Triple(d, m.outWidth, m.outHeight)
+                }
+            }
+        }
+        temporal.delete()
+        return destino
+    }
+
+    /** Una hoja → JPEG (1654 de ancho = 200 puntos por pulgada). */
+    private fun hojaAJpeg(doc: Documento, n: Int, destino: File, gris: Boolean = false, ancho: Int = 1654): File {
+        var bmp = doc.imagen(n, ancho, true)
         if (gris) {
             val g = Bitmap.createBitmap(bmp.width, bmp.height, Bitmap.Config.ARGB_8888)
             Canvas(g).drawBitmap(bmp, 0f, 0f, Paint().apply { colorFilter = ColorMatrixColorFilter(ColorMatrix().apply { setSaturation(0f) }) })
@@ -370,7 +390,7 @@ object Impresion {
     /** Abre la impresión de Android: sirve para impresoras con formato propio (usa el complemento de la marca). */
     fun conAndroid(act: Activity, a: Archivo, op: Opciones) {
         thread {
-            val pdf = try { if (a.esPdf) a.ruta else fotoAPdf(a.ruta, File(File(act.cacheDir, "entrada").apply { mkdirs() }, "foto_android.pdf")) }
+            val pdf = try { pdfListo(a, Papel.A4, op, File(act.cacheDir, "android").apply { mkdirs() }) }
             catch (e: Exception) { registrarError(act, "conAndroid: $e"); null }
             act.runOnUiThread {
                 if (pdf == null || act.isFinishing || act.isDestroyed) return@runOnUiThread

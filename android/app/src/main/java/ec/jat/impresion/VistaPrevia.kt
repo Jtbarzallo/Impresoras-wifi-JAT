@@ -36,6 +36,8 @@ class VistaPrevia(private val act: Activity) : LinearLayout(act) {
         setOnClickListener { verGrande() }
     }
     private val numero = act.texto("", 18f, TEXTO, true).apply { gravity = Gravity.CENTER }
+    private var tamano = Almacen.tamano(act)
+    private val tTamano = act.texto("", 24f, TEXTO, true).apply { gravity = Gravity.CENTER }
     private val antes = act.boton("◀") { mover(-1) }
     private val despues = act.boton("▶") { mover(1) }
 
@@ -51,7 +53,26 @@ class VistaPrevia(private val act: Activity) : LinearLayout(act) {
             addView(despues, LayoutParams(act.dp(64), -2))
         }, LayoutParams(-1, -2).apply { topMargin = act.dp(10) })
         addView(act.texto("Toca la hoja para verla grande", 16f, GRIS).apply { gravity = Gravity.CENTER; setPadding(0, act.dp(6), 0, 0) })
+        addView(act.texto("Tamaño de la letra", 19f, TEXTO).apply { setPadding(0, act.dp(16), 0, act.dp(6)) })
+        addView(LinearLayout(act).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            addView(act.boton("A −") { cambiarTamano(-10) }.apply { contentDescription = "Letra más pequeña" }, LayoutParams(act.dp(84), -2))
+            addView(tTamano, LayoutParams(0, -2, 1f))
+            addView(act.boton("A +") { cambiarTamano(10) }.apply { contentDescription = "Letra más grande" }, LayoutParams(act.dp(84), -2))
+        })
+        pintarTamano()
     }
+
+    private fun cambiarTamano(d: Int) {
+        val n = (tamano + d).coerceIn(40, 100)
+        if (n == tamano) return
+        tamano = n
+        Almacen.setTamano(act, n)
+        pintarTamano()
+        if (hojas.isNotEmpty()) pintar()
+    }
+
+    private fun pintarTamano() { tTamano.text = if (tamano == 100) "Normal" else "$tamano %" }
 
     fun mostrar(lista: List<Archivo>, p: Papel) {
         if (hilo.isShutdown || (lista == archivos && p === papel)) return
@@ -91,11 +112,11 @@ class VistaPrevia(private val act: Activity) : LinearLayout(act) {
 
     private fun dibujar(ancho: Int, listo: (Bitmap) -> Unit, falla: (String) -> Unit) {
         val (a, i) = hojas.getOrNull(actual) ?: return
-        val t = ++turno; val p = papel
+        val t = ++turno; val p = papel; val e = tamano / 100f
         hilo.execute {
             if (t != turno) return@execute // ya pidió otra hoja
             var error = "No se pudo mostrar"
-            val b = try { Documento(a, p, ancho * 2).use { it.imagen(i, ancho) } }
+            val b = try { Documento(a, p, ancho * 2, e).use { it.imagen(i, ancho) } }
             catch (e: Exception) { error = e.message ?: error; null } catch (_: OutOfMemoryError) { null }
             act.runOnUiThread { if (t == turno && !act.isDestroyed) { if (b != null) listo(b) else falla(error) } }
         }
