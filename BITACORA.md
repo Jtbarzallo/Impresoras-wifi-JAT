@@ -1,5 +1,17 @@
 # Bitácora — Impresión WiFi JAT
 
+> El código vive en el repositorio **Impresoras-wifi-JAT** (Impresi-n-WiFi-JAT e Impresion-WiFi-JAT están vacíos).
+
+## 2026-12-23 · Formatos de impresora + vista previa + sello de cera
+- Falla de Jorge: "Esta impresora no acepta PDF ni fotos por WiFi". Causa: la app solo mandaba PDF o JPEG.
+- Raster.kt (sin Android, se prueba en PC): URF, PWG Raster, PCL 5 y PostScript. Orden: PDF, JPEG, URF, PWG, PS, PCL; ante el error 0x040A se pasa al siguiente.
+- Se leen urf-supported, resoluciones, reverso de dos caras, papel (A4/Carta) y la ficha printer-device-id (CMD) para impresoras que solo anuncian octet-stream.
+- Documento.kt: un solo dibujo de la hoja para la vista previa y para convertir, por franjas para gastar poca memoria.
+- Los PDF enviados tal cual los acomoda la impresora: la vista previa es muy parecida, no exacta.
+- Si no hay formato común (ej. Epson solo ESC/P-R): el mensaje dice qué acepta y aparece "Imprimir con Android".
+- Pruebas: URF y PWG (color y gris, reverso girado) decodificados punto por punto iguales al original, 300 tamaños raros; PCL decodificado; PostScript abierto con Ghostscript; 6 impresoras simuladas para la elección del formato.
+- FALTA: probar con la impresora real de Jorge y la vista previa en el Redmi.
+
 ## 2026-12-19 · v1.0
 - Jorge pidió una aplicación que busque las impresoras WiFi y mande a imprimir. Repositorio: Impresi-n-WiFi-JAT (vacío al empezar).
 - App nativa Android (Kotlin, sin librerías extra). Misma llave jat.keystore, mismo estilo del Reproductor JAT y mismo sistema de actualización que JAT Cámara (Releases de GitHub).

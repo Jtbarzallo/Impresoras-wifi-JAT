@@ -13,12 +13,19 @@
 - [x] Actualizaciones desde GitHub (Releases).
 - [x] Letra grande, botones grandes, firma JanOceans en Ajustes.
 
+## Hechas (2026-12-23)
+- [x] Vista previa "Así va a salir": hoja por hoja, con flechas, en gris si se elige blanco y negro; al tocarla se ve grande con zoom.
+- [x] Impresoras que no aceptan PDF ni JPEG: la app convierte a URF (AirPrint), PWG Raster (Mopria), PostScript o PCL 5.
+- [x] Si la impresora rechaza un formato, se prueba el siguiente.
+- [x] Botón "Imprimir con Android" cuando algo falla.
+- [x] Ícono sello de cera roja con impresora cromada.
+
 ## Ideas pendientes (lluvia de ideas, sin hacer)
 - [ ] Imprimir páginas elegidas de un PDF (ej. "1-3, 5").
-- [ ] Vista previa del PDF/foto antes de imprimir.
 - [ ] Tamaño de papel (A4 / Carta) y calidad.
 - [ ] Imprimir desde el escáner de JAT Cámara (enviar directo a esta app).
 - [ ] Estado de tinta/tóner de la impresora.
-- [ ] Impresoras que solo aceptan formatos propios (PCL/PostScript): por ahora la app avisa que no puede.
+- [ ] Formato propio de Epson (ESC/P-R): hoy sale por "Imprimir con Android" con el complemento de la marca.
+- [ ] PCL a color (hoy el PCL sale en blanco y negro).
 - [ ] Imprimir documentos Word/Excel (hoy hay que pasarlos a PDF).
 - [ ] PDF de varias hojas en impresoras que solo aceptan JPEG: hoy no se respetan "2 caras" ni el orden de copias.

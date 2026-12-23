@@ -135,6 +135,10 @@ object Ipp {
                         ((valor[i + 2].toInt() and 0xFF) shl 8) or (valor[i + 3].toInt() and 0xFF)
                     "${e(0)}-${e(4)}"
                 } else ""
+                0x32 -> if (valor.size == 9) { // resolución, en puntos por pulgada
+                    val n = ((valor[2].toInt() and 0xFF) shl 8) or (valor[3].toInt() and 0xFF)
+                    if (valor[8].toInt() == 4) Math.round(n * 2.54f) else n
+                } else 0
                 else -> if (tag >= 0x40) String(valor, Charsets.UTF_8) else ""
             }
             attrs.getOrPut(clave) { ArrayList() }.add(v)
@@ -223,7 +227,9 @@ class IppCliente(val host: String, val puerto: Int, val ruta: String, val tls: B
                 "printer-name", "printer-make-and-model", "printer-info", "printer-state",
                 "printer-state-reasons", "printer-is-accepting-jobs", "document-format-supported",
                 "sides-supported", "print-color-mode-supported", "copies-supported",
-                "print-scaling-supported", "printer-uuid"
+                "print-scaling-supported", "printer-uuid", "printer-device-id", "media-default", "media-ready",
+                "urf-supported", "pwg-raster-document-type-supported", "pwg-raster-document-resolution-supported",
+                "pwg-raster-document-sheet-back", "printer-resolution-supported"
             ))
             .terminar()
         return enviar(c)

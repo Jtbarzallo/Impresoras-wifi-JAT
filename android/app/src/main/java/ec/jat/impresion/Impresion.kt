@@ -1,28 +1,41 @@
 package ec.jat.impresion
 
+import android.app.Activity
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.ColorMatrix
+import android.graphics.ColorMatrixColorFilter
 import android.graphics.Matrix
+import android.graphics.Paint
 import android.graphics.RectF
 import android.graphics.pdf.PdfDocument
-import android.graphics.pdf.PdfRenderer
 import android.media.ExifInterface
 import android.net.Uri
+import android.os.Bundle
+import android.os.CancellationSignal
 import android.os.ParcelFileDescriptor
+import android.print.PageRange
+import android.print.PrintAttributes
+import android.print.PrintDocumentAdapter
+import android.print.PrintDocumentInfo
+import android.print.PrintManager
 import android.provider.OpenableColumns
+import java.io.BufferedOutputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
 import java.net.ConnectException
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
+import kotlin.concurrent.thread
 
 class Archivo(val ruta: File, val nombre: String, val esPdf: Boolean)
 class Opciones(val copias: Int, val color: Boolean, val dosCaras: Boolean)
-class Resultado(val nombre: String, val ok: Boolean, val detalle: String)
+/** [otroFormato]: la impresora rechazó el tipo de archivo; vale la pena probar con otro. */
+class Resultado(val nombre: String, val ok: Boolean, val detalle: String, val otroFormato: Boolean = false)
 
 object Impresion {
 
@@ -113,35 +126,104 @@ object Impresion {
 
     private fun imprimirArchivo(c: Context, imp: Impresora, cli: IppCliente, a: Archivo, op: Opciones, progreso: (String) -> Unit): Resultado {
         val trabajo = File(c.cacheDir, "trabajo").apply { mkdirs() }
-
-        if (a.esPdf) {
-            if ("application/pdf" in imp.formatos || imp.formatos.isEmpty()) {
-                // La impresora entiende PDF: se manda tal cual (conserva todas las hojas, copias y dos caras)
-                progreso("Enviando " + a.nombre + "…")
-                return enviar(c, imp, cli, a.nombre, "application/pdf", a.ruta, op, false, progreso)
-            }
-            if (!imp.aceptaJpeg) return Resultado(a.nombre, false, "Esta impresora no acepta PDF ni fotos por WiFi")
-            // No entiende PDF: se pasa cada hoja a foto y se manda una por una
-            val paginas = pdfAFotos(a.ruta, trabajo)
-            var ultimo = Resultado(a.nombre, true, "")
-            for ((i, f) in paginas.withIndex()) {
-                progreso("Enviando hoja ${i + 1} de ${paginas.size}…")
-                val r = enviar(c, imp, cli, a.nombre + " (hoja ${i + 1})", "image/jpeg", f, op, true, progreso)
-                if (!r.ok) return Resultado(a.nombre, false, "Hoja ${i + 1}: " + r.detalle)
-                ultimo = r
-            }
-            return Resultado(a.nombre, true, if (paginas.size > 1) "Impreso (${paginas.size} hojas)" else ultimo.detalle)
+        val idiomas = imp.idiomas()
+        // Las fotos van mejor como JPEG; los PDF, tal cual. Si la impresora rechaza un formato se prueba el siguiente.
+        val orden = if (a.esPdf) idiomas.keys.toList() else idiomas.keys.sortedBy { it != Idioma.JPEG }
+        var r = Resultado(a.nombre, false, "Tu impresora usa un formato propio (" +
+            imp.formatos.joinToString(", ") { it.substringAfter('/') } + "). Toca \"Imprimir con Android\".")
+        for (i in orden) {
+            progreso("Preparando " + a.nombre + "…")
+            r = enIdioma(c, imp, cli, a, op, i, idiomas.getValue(i), trabajo, progreso)
+            if (!r.otroFormato) break
+            registrarError(c, "${imp.modelo}: rechazó ${a.nombre} como $i")
         }
+        return r
+    }
 
-        // Foto
-        progreso("Preparando " + a.nombre + "…")
-        return if (imp.aceptaJpeg) {
-            val jpg = fotoAJpeg(a.ruta, File(trabajo, "foto.jpg"))
-            enviar(c, imp, cli, a.nombre, "image/jpeg", jpg, op, true, progreso)
-        } else if (imp.aceptaPdf) {
-            val pdf = fotoAPdf(a.ruta, File(trabajo, "foto.pdf"))
-            enviar(c, imp, cli, a.nombre, "application/pdf", pdf, op, false, progreso)
-        } else Resultado(a.nombre, false, "Esta impresora no acepta PDF ni fotos por WiFi")
+    private fun enIdioma(c: Context, imp: Impresora, cli: IppCliente, a: Archivo, op: Opciones, i: Idioma, mime: String,
+                         trabajo: File, progreso: (String) -> Unit): Resultado {
+        if (i == Idioma.PDF) {
+            val pdf = if (a.esPdf) a.ruta else fotoAPdf(a.ruta, File(trabajo, "foto.pdf"))
+            progreso("Enviando " + a.nombre + "…")
+            return enviar(imp, cli, a.nombre, mime, pdf, op, false, progreso)
+        }
+        if (i == Idioma.JPEG && !a.esPdf) {
+            progreso("Enviando " + a.nombre + "…")
+            return enviar(imp, cli, a.nombre, mime, fotoAJpeg(a.ruta, File(trabajo, "foto.jpg")), op, true, progreso)
+        }
+        Documento(a, imp.papel).use { doc ->
+            if (doc.hojas == 0) return Resultado(a.nombre, false, "El PDF no tiene hojas")
+            if (i == Idioma.JPEG) {
+                // Cada hoja va como una foto
+                for (n in 0 until doc.hojas) {
+                    progreso("Enviando hoja ${n + 1} de ${doc.hojas}…")
+                    val f = hojaAJpeg(doc, n, File(trabajo, "hoja.jpg"))
+                    val r = enviar(imp, cli, a.nombre + " (hoja ${n + 1})", mime, f, op, true, progreso)
+                    if (!r.ok) return Resultado(a.nombre, false, "Hoja ${n + 1}: " + r.detalle, r.otroFormato && n == 0)
+                }
+                return Resultado(a.nombre, true, if (doc.hojas > 1) "Impreso (${doc.hojas} hojas)" else "Impreso")
+            }
+            val f = File(trabajo, "trabajo.bin")
+            convertir(doc, imp, op, i, f, trabajo) { progreso("Preparando hoja $it de ${doc.hojas}…") }
+            progreso("Enviando " + a.nombre + "…")
+            return enviar(imp, cli, a.nombre, mime, f, op, false, progreso)
+        }
+    }
+
+    /** Escribe todas las hojas en el idioma de la impresora. */
+    private fun convertir(doc: Documento, imp: Impresora, op: Opciones, i: Idioma, destino: File, trabajo: File, hoja: (Int) -> Unit) {
+        val papel = imp.papel
+        val dos = op.dosCaras && "two-sided-long-edge" in imp.caras
+        val total = doc.hojas
+        BufferedOutputStream(FileOutputStream(destino), 1 shl 16).use { o ->
+            when (i) {
+                Idioma.URF, Idioma.PWG -> {
+                    val esUrf = i == Idioma.URF
+                    val dpis = if (esUrf) imp.urf.firstOrNull { it.startsWith("RS") }?.drop(2)?.split('-')?.mapNotNull { it.toIntOrNull() } ?: emptyList()
+                        else imp.pwgPuntos
+                    val dpi = if (dpis.isEmpty() || 300 in dpis) 300 else dpis.filter { it >= 200 }.minOrNull() ?: dpis.max()
+                    val sabeColor = if (esUrf) "SRGB24" in imp.urf else "srgb_8" in imp.pwgTipos
+                    val sabeGris = if (esUrf) "W8" in imp.urf || imp.urf.isEmpty() else "sgray_8" in imp.pwgTipos || imp.pwgTipos.isEmpty()
+                    val color = sabeColor && (op.color || !sabeGris)
+                    val rev = if (esUrf) when { "DM2" in imp.urf -> "flipped"; "DM3" in imp.urf -> "rotated"; else -> "normal" } else imp.pwgReverso
+                    if (esUrf) Raster.inicioUrf(o, total) else Raster.inicioPwg(o)
+                    for (n in 0 until total) {
+                        hoja(n + 1)
+                        val atras = dos && n % 2 == 1
+                        val gx = atras && rev == "rotated"; val gy = atras && (rev == "rotated" || rev == "flipped")
+                        var h = doc.hoja(n, dpi)
+                        if (color && !op.color) h = sinColor(h)
+                        if (esUrf) Raster.hojaUrf(o, h, dpi, color, dos, gx, gy)
+                        else Raster.hojaPwg(o, h, papel, dpi, color, dos, gx, gy, total)
+                    }
+                }
+                Idioma.PCL -> {
+                    val dpi = if (600 in imp.puntos) 600 else 300
+                    Raster.inicioPcl(o, papel, dpi, dos)
+                    for (n in 0 until total) { hoja(n + 1); Raster.hojaPcl(o, doc.hoja(n, dpi), papel, dpi) }
+                    Raster.finPcl(o)
+                }
+                else -> {
+                    Raster.inicioPs(o, papel, dos)
+                    for (n in 0 until total) {
+                        hoja(n + 1)
+                        val j = hojaAJpeg(doc, n, File(trabajo, "hoja.jpg"), !op.color)
+                        val m = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                        BitmapFactory.decodeFile(j.path, m)
+                        j.inputStream().use { Raster.hojaPs(o, it, m.outWidth, m.outHeight, papel) }
+                    }
+                    Raster.finPs(o)
+                }
+            }
+        }
+    }
+
+    private fun sinColor(h: Hoja) = Hoja(h.ancho, h.alto) { y, n, px ->
+        h.leer(y, n, px)
+        for (k in 0 until n * h.ancho) {
+            val p = px[k]
+            px[k] = (((p shr 16 and 255) * 77 + (p shr 8 and 255) * 150 + (p and 255) * 29) shr 8) * 0x010101
+        }
     }
 
     // ---------- Envío IPP ----------
@@ -158,19 +240,20 @@ object Impresion {
             if (op.color && "color" in imp.colores) b.texto(0x44, "print-color-mode", "color")
             if (op.dosCaras && "two-sided-long-edge" in imp.caras) b.texto(0x44, "sides", "two-sided-long-edge")
             else if (!op.dosCaras && "one-sided" in imp.caras) b.texto(0x44, "sides", "one-sided")
+            if (imp.papelFijo.isNotEmpty() && imp.papelFijo != imp.papel.nombre) b.texto(0x44, "media", imp.papel.nombre)
             if (ajustar && "fit" in imp.escala) b.texto(0x44, "print-scaling", "fit")
         }
         return b.terminar()
     }
 
-    private fun enviar(c: Context, imp: Impresora, cli: IppCliente, nombre: String, mime: String, archivo: File,
+    private fun enviar(imp: Impresora, cli: IppCliente, nombre: String, mime: String, archivo: File,
                        op: Opciones, ajustar: Boolean, progreso: (String) -> Unit): Resultado {
         var resp = cli.enviar(cabeceraImpresion(cli, imp, nombre, mime, op, ajustar, false), archivo, 120000)
         if (!resp.ok && (resp.estado == 0x040B || resp.estado == 0x040E)) {
             // No aceptó alguna opción: se reintenta solo con las copias
             resp = cli.enviar(cabeceraImpresion(cli, imp, nombre, mime, op, ajustar, true), archivo, 120000)
         }
-        if (!resp.ok) return Resultado(nombre, false, Ipp.mensajeEstado(resp.estado))
+        if (!resp.ok) return Resultado(nombre, false, Ipp.mensajeEstado(resp.estado), resp.estado == 0x040A)
 
         val id = resp.entero("job-id") ?: return Resultado(nombre, true, "Enviado a la impresora")
         return seguir(cli, id, nombre, progreso)
@@ -189,7 +272,8 @@ object Impresion {
                 when (r.entero("job-state")) {
                     9 -> return Resultado(nombre, true, "Impreso")
                     7 -> return Resultado(nombre, false, "El trabajo fue cancelado en la impresora")
-                    8 -> return Resultado(nombre, false, "La impresora no pudo imprimir: " + razon(r))
+                    8 -> return Resultado(nombre, false, "La impresora no pudo imprimir: " + razon(r),
+                        r.lista("job-state-reasons").any { it.startsWith("unsupported-document-format") || it.startsWith("document-format-error") })
                     6 -> return Resultado(nombre, false, "La impresora se detuvo: " + razon(r))
                     5 -> { vistaImprimiendo = true; progreso("Imprimiendo " + nombre + "…") }
                     else -> progreso("En la cola de la impresora…")
@@ -225,12 +309,12 @@ object Impresion {
         return destino
     }
 
-    private fun cargarFoto(origen: File): Bitmap {
+    fun cargarFoto(origen: File, tope: Int = 4000): Bitmap {
         val medidas = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeFile(origen.path, medidas)
         var muestra = 1
         val lado = maxOf(medidas.outWidth, medidas.outHeight)
-        while (lado / muestra > 4000) muestra *= 2
+        while (lado / muestra > tope) muestra *= 2
         val op = BitmapFactory.Options().apply { inSampleSize = muestra }
         val bmp = BitmapFactory.decodeFile(origen.path, op) ?: throw IOException("No se pudo abrir la foto")
 
@@ -254,7 +338,7 @@ object Impresion {
     }
 
     /** Foto → PDF de una hoja A4 (para impresoras que solo aceptan PDF). */
-    private fun fotoAPdf(origen: File, destino: File): File {
+    fun fotoAPdf(origen: File, destino: File): File {
         val bmp = cargarFoto(origen)
         val doc = PdfDocument()
         val ancho = 595; val alto = 842; val margen = 20f
@@ -270,32 +354,38 @@ object Impresion {
         return destino
     }
 
-    /** PDF → una foto JPEG por hoja (200 puntos por pulgada). */
-    private fun pdfAFotos(pdf: File, carpeta: File): List<File> {
-        val salida = ArrayList<File>()
-        val fd = ParcelFileDescriptor.open(pdf, ParcelFileDescriptor.MODE_READ_ONLY)
-        PdfRenderer(fd).use { r ->
-            for (i in 0 until r.pageCount) {
-                r.openPage(i).use { p ->
-                    val k = 200f / 72f
-                    var ancho = (p.width * k).toInt()
-                    var alto = (p.height * k).toInt()
-                    val tope = 2600
-                    if (maxOf(ancho, alto) > tope) {
-                        val f = tope.toFloat() / maxOf(ancho, alto)
-                        ancho = (ancho * f).toInt(); alto = (alto * f).toInt()
-                    }
-                    val bmp = Bitmap.createBitmap(ancho, alto, Bitmap.Config.ARGB_8888)
-                    bmp.eraseColor(Color.WHITE)
-                    p.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_PRINT)
-                    val f = File(carpeta, "hoja_${i + 1}.jpg")
-                    FileOutputStream(f).use { bmp.compress(Bitmap.CompressFormat.JPEG, 90, it) }
-                    bmp.recycle()
-                    salida.add(f)
-                }
+    /** Una hoja → JPEG a 200 puntos por pulgada. */
+    private fun hojaAJpeg(doc: Documento, n: Int, destino: File, gris: Boolean = false): File {
+        var bmp = doc.imagen(n, 1654, true)
+        if (gris) {
+            val g = Bitmap.createBitmap(bmp.width, bmp.height, Bitmap.Config.ARGB_8888)
+            Canvas(g).drawBitmap(bmp, 0f, 0f, Paint().apply { colorFilter = ColorMatrixColorFilter(ColorMatrix().apply { setSaturation(0f) }) })
+            bmp.recycle(); bmp = g
+        }
+        FileOutputStream(destino).use { bmp.compress(Bitmap.CompressFormat.JPEG, 90, it) }
+        bmp.recycle()
+        return destino
+    }
+
+    /** Abre la impresión de Android: sirve para impresoras con formato propio (usa el complemento de la marca). */
+    fun conAndroid(act: Activity, a: Archivo, op: Opciones) {
+        thread {
+            val pdf = try { if (a.esPdf) a.ruta else fotoAPdf(a.ruta, File(File(act.cacheDir, "entrada").apply { mkdirs() }, "foto_android.pdf")) }
+            catch (e: Exception) { registrarError(act, "conAndroid: $e"); null }
+            act.runOnUiThread {
+                if (pdf == null || act.isFinishing || act.isDestroyed) return@runOnUiThread
+                val ajustes = PrintAttributes.Builder().setMediaSize(PrintAttributes.MediaSize.ISO_A4)
+                    .setColorMode(if (op.color) PrintAttributes.COLOR_MODE_COLOR else PrintAttributes.COLOR_MODE_MONOCHROME)
+                    .setDuplexMode(if (op.dosCaras) PrintAttributes.DUPLEX_MODE_LONG_EDGE else PrintAttributes.DUPLEX_MODE_NONE).build()
+                (act.getSystemService(Context.PRINT_SERVICE) as PrintManager).print(a.nombre, object : PrintDocumentAdapter() {
+                    override fun onLayout(v: PrintAttributes?, n: PrintAttributes, s: CancellationSignal, r: LayoutResultCallback, b: Bundle?) =
+                        r.onLayoutFinished(PrintDocumentInfo.Builder(a.nombre).setContentType(PrintDocumentInfo.CONTENT_TYPE_DOCUMENT).build(), n != v)
+                    override fun onWrite(p: Array<PageRange>, d: ParcelFileDescriptor, s: CancellationSignal, r: WriteResultCallback) = try {
+                        pdf.inputStream().use { i -> FileOutputStream(d.fileDescriptor).use { o -> i.copyTo(o) } }
+                        r.onWriteFinished(arrayOf(PageRange.ALL_PAGES))
+                    } catch (e: Exception) { r.onWriteFailed(e.message) }
+                }, ajustes)
             }
         }
-        if (salida.isEmpty()) throw IOException("El PDF no tiene hojas")
-        return salida
     }
 }

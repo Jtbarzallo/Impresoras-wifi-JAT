@@ -33,6 +33,8 @@ class MainActivity : Pantalla() {
     private lateinit var bImprimir: TextView
     private lateinit var tEstado: TextView
     private lateinit var barra: ProgressBar
+    private lateinit var bAndroid: TextView
+    private lateinit var vista: VistaPrevia
     private val chipsColor = ArrayList<TextView>()
     private val chipsCaras = ArrayList<TextView>()
 
@@ -68,6 +70,8 @@ class MainActivity : Pantalla() {
         })
         cajaArchivos = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(0, dp(10), 0, 0) }
         t2.addView(cajaArchivos)
+        vista = VistaPrevia(this).apply { setGris(!color) }
+        t2.addView(vista)
         caja.addView(t2, espacio())
 
         // --- Opciones ---
@@ -84,7 +88,7 @@ class MainActivity : Pantalla() {
 
         t3.addView(texto("Color", 19f, TEXTO).apply { setPadding(0, dp(14), 0, dp(6)) })
         t3.addView(grupoChips(listOf("A color", "Blanco y negro"), chipsColor, if (color) 0 else 1) {
-            color = it == 0; Almacen.setColor(this, color)
+            color = it == 0; Almacen.setColor(this, color); vista.setGris(!color)
         })
         t3.addView(texto("Caras de la hoja", 19f, TEXTO).apply { setPadding(0, dp(14), 0, dp(6)) })
         t3.addView(grupoChips(listOf("1 cara", "2 caras"), chipsCaras, if (dosCaras) 1 else 0) {
@@ -99,6 +103,11 @@ class MainActivity : Pantalla() {
         caja.addView(barra, LinearLayout.LayoutParams(-2, dp(40)).apply { gravity = Gravity.CENTER_HORIZONTAL; topMargin = dp(8) })
         tEstado = texto("", 19f, TEXTO).apply { gravity = Gravity.CENTER; setPadding(dp(6), dp(8), dp(6), dp(8)) }
         caja.addView(tEstado, LinearLayout.LayoutParams(-1, -2))
+        // Salida segura si la app no puede con esta impresora
+        bAndroid = boton("Imprimir con Android") {
+            archivos.firstOrNull()?.let { Impresion.conAndroid(this, it, Opciones(copias, color, dosCaras)) }
+        }.apply { visibility = View.GONE }
+        caja.addView(bAndroid, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) })
 
         armar("Impresión WiFi JAT", ScrollView(this).apply { addView(caja) })
 
@@ -112,7 +121,12 @@ class MainActivity : Pantalla() {
     override fun onResume() {
         super.onResume()
         pintarImpresora()
+        vista.mostrar(ArrayList(archivos), papel())
     }
+
+    override fun onDestroy() { vista.cerrar(); super.onDestroy() }
+
+    private fun papel() = Almacen.elegida(this)?.papel ?: Papel.A4
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
@@ -183,6 +197,8 @@ class MainActivity : Pantalla() {
 
     private fun pintarArchivos() {
         cajaArchivos.removeAllViews()
+        vista.mostrar(ArrayList(archivos), papel())
+        if (archivos.isEmpty()) bAndroid.visibility = View.GONE
         if (archivos.isEmpty()) {
             cajaArchivos.addView(texto(
                 "Nada elegido todavía.\nTambién puedes compartir un PDF o una foto desde otra app (WhatsApp, Galería, Archivos) hacia Impresión WiFi JAT.",
@@ -235,6 +251,7 @@ class MainActivity : Pantalla() {
         imprimiendo = true
         bImprimir.alpha = 0.5f
         barra.visibility = View.VISIBLE
+        bAndroid.visibility = View.GONE
         tEstado.setTextColor(TEXTO)
         tEstado.text = "Preparando…"
 
@@ -259,6 +276,7 @@ class MainActivity : Pantalla() {
                     pintarArchivos()
                 } else {
                     tEstado.setTextColor(ROJO)
+                    bAndroid.visibility = View.VISIBLE
                     tEstado.text = "✗ " + malos.joinToString("\n") { (if (it.nombre.isNotBlank()) it.nombre + ": " else "") + it.detalle }
                     // Quita los que sí salieron y deja los que fallaron para reintentar
                     val fallaron = malos.map { it.nombre }.toSet()

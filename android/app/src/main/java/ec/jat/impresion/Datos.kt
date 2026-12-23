@@ -11,6 +11,16 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
+/** Idiomas que la app sabe hablar. [tipo] = formato IPP; [ficha] = nombre en la ficha de la impresora (CMD). */
+enum class Idioma(val tipo: Regex, val ficha: Regex) {
+    PDF(Regex("application/pdf"), Regex("PDF")),
+    JPEG(Regex("image/jpeg"), Regex("JPEG|JPG")),
+    URF(Regex("image/urf"), Regex("URF|APPLERASTER")),
+    PWG(Regex("image/pwg-raster"), Regex("PWG|PWGRASTER|PWG_RASTER")),
+    PS(Regex("application/(vnd\\.hp-|x-)?postscript|application/ps"), Regex("POSTSCRIPT.*|PS|PS3|BR-SCRIPT.*")),
+    PCL(Regex("application/(vnd\\.hp-|x-)?pcl"), Regex("PCL|PCL5[EC]?"))
+}
+
 /** Una impresora de la red. El id es su dirección (host), así no se repite. */
 class Impresora(
     val host: String,
@@ -29,16 +39,34 @@ class Impresora(
 
     fun cliente() = IppCliente(host, puerto, ruta, tls)
 
-    val aceptaPdf: Boolean get() = formatos.isEmpty() || "application/pdf" in formatos
-    val aceptaJpeg: Boolean get() = formatos.isEmpty() || "image/jpeg" in formatos
+    /** Datos para convertir las hojas (se refrescan cada vez que se imprime). */
+    var cmd: List<String> = emptyList()      // idiomas que dice su ficha (PCL, POSTSCRIPT…)
+    var urf: List<String> = emptyList()
+    var pwgTipos: List<String> = emptyList()
+    var pwgPuntos: List<Int> = emptyList()
+    var pwgReverso = "normal"
+    var puntos: List<Int> = emptyList()
+    var papel: Papel = Papel.A4
+    var papelFijo = ""                       // el que usa si no se le pide otro
+
+    /** Formatos en que la app le puede mandar hojas: (idioma, tipo de archivo que se anuncia). */
+    fun idiomas(): Map<Idioma, String> {
+        val m = LinkedHashMap<Idioma, String>()
+        if (formatos.isEmpty()) return mapOf(Idioma.PDF to "application/pdf", Idioma.JPEG to "image/jpeg")
+        val libre = formatos.firstOrNull { it.equals("application/octet-stream", true) }
+        for (i in Idioma.values()) {
+            val f = formatos.firstOrNull { i.tipo.matches(it.lowercase()) }
+                ?: libre?.takeIf { cmd.any { c -> i.ficha.matches(c) } }
+            if (f != null) m[i] = f
+        }
+        return m
+    }
 
     /** Texto corto de lo que sabe imprimir. */
     fun resumenFormatos(): String = when {
         formatos.isEmpty() -> "Formatos sin comprobar"
-        "application/pdf" in formatos && "image/jpeg" in formatos -> "Acepta PDF y fotos"
-        "application/pdf" in formatos -> "Acepta PDF"
-        "image/jpeg" in formatos -> "Acepta fotos (los PDF se pasan a foto)"
-        else -> "No acepta PDF ni fotos por WiFi"
+        idiomas().isNotEmpty() -> "Imprime PDF y fotos"
+        else -> "Usa un formato propio: se imprime con Android"
     }
 
     /** Actualiza lo que la impresora dijo de sí misma. */
@@ -52,6 +80,16 @@ class Impresora(
         colores = r.lista("print-color-mode-supported")
         escala = r.lista("print-scaling-supported")
         copiasMax = r.texto("copies-supported")?.substringAfter('-')?.toIntOrNull() ?: 99
+        cmd = (r.texto("printer-device-id") ?: "").split(';')
+            .firstOrNull { it.trim().startsWith("CMD:", true) || it.trim().startsWith("COMMAND SET:", true) }
+            ?.substringAfter(':')?.split(',')?.map { it.trim().uppercase() } ?: emptyList()
+        urf = r.lista("urf-supported").flatMap { it.split(',') }.map { it.trim().uppercase() }
+        pwgTipos = r.lista("pwg-raster-document-type-supported")
+        pwgPuntos = r.lista("pwg-raster-document-resolution-supported").mapNotNull { it.toIntOrNull() }
+        pwgReverso = r.texto("pwg-raster-document-sheet-back") ?: "normal"
+        puntos = r.lista("printer-resolution-supported").mapNotNull { it.toIntOrNull() }
+        papelFijo = r.texto("media-default") ?: ""
+        papel = Papel.de(r.texto("media-ready") ?: papelFijo)
     }
 
     fun aJson(): JSONObject = JSONObject().apply {
@@ -59,7 +97,7 @@ class Impresora(
         put("nombre", nombre); put("modelo", modelo)
         put("formatos", JSONArray(formatos)); put("caras", JSONArray(caras))
         put("colores", JSONArray(colores)); put("escala", JSONArray(escala))
-        put("copiasMax", copiasMax)
+        put("copiasMax", copiasMax); put("cmd", JSONArray(cmd)); put("papel", papel.nombre)
     }
 
     companion object {
@@ -71,7 +109,7 @@ class Impresora(
             j.optString("nombre", j.getString("host")), j.optString("modelo", ""),
             lista(j.optJSONArray("formatos")), lista(j.optJSONArray("caras")),
             lista(j.optJSONArray("colores")), lista(j.optJSONArray("escala")), j.optInt("copiasMax", 99)
-        )
+        ).apply { cmd = lista(j.optJSONArray("cmd")); papel = Papel.de(j.optString("papel")) }
 
         fun nueva(cli: IppCliente, r: IppRespuesta, nombreRed: String? = null): Impresora {
             val i = Impresora(cli.host, cli.puerto, cli.ruta, cli.tls, cli.host)
